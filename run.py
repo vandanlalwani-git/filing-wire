@@ -32,6 +32,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import sys
@@ -855,6 +856,30 @@ def _why(out):
     return {k: out[k] for k in ("rule", "event", "text", "reason", "by") if out.get(k)}
 
 
+def name_free_category(r):
+    """The category a filing gets when the headline phrases are tested on its
+    text WITHOUT the company's own name, or None when the name makes no
+    difference. "HD Fire Protect" and "Nitin Fire Protection" made every
+    filing of theirs a Critical "Incident at facility" (22 filings,
+    16 Oct - 1 Dec 2026; owner's decision 5 Dec 2026)."""
+    co = (r.get("co") or "").strip()
+    hl = r.get("hl") or ""
+    if len(co) < 3 or not hl or r.get("src") not in ("BSE", "NSE"):
+        return None
+    free_hl = re.sub(re.escape(co) + r"(\s+(limited|ltd\.?))?", " ", hl, flags=re.I)
+    if free_hl == hl:
+        return None
+    if r["src"] == "BSE":
+        full = classify({"SUBCATNAME": r.get("sub"), "HEADLINE": hl})
+        free = classify({"SUBCATNAME": r.get("sub"), "HEADLINE": free_hl})
+    else:
+        full = classify_nse({"desc": r.get("sub"), "attchmntText": hl})
+        free = classify_nse({"desc": r.get("sub"), "attchmntText": free_hl})
+    if full["label"] == free["label"] or r.get("lab") != full["label"]:
+        return None
+    return free
+
+
 def colour(rows, days, cache, rcache=None):
     """
     Decide each row's colour from its own words (events.py). Rows of `days`
@@ -867,6 +892,12 @@ def colour(rows, days, cache, rcache=None):
         # "sevc" keeps the weight the exchange's category gave; the rules
         # always start from it, so re-colouring gives the same answer
         r["sev"] = r.setdefault("sevc", r.get("sev0", r["sev"]))
+        nf = name_free_category(r)
+        if nf is not None:                    # the company's name set the category
+            if r.get("line", "").startswith(r["lab"]):
+                r["line"] = nf["label"] + r["line"][len(r["lab"]):]
+            r["lab"], r["sevc"], r["sev"] = nf["label"], nf["sev"], nf["sev"]
+            r["dc"] = nf["dir"]
         r.pop("sev0", None)
         if "dc" not in r:                     # filed before events.py existed
             r["dc"] = "neutral" if events.is_pledge_pdf(r) else r["dir"]

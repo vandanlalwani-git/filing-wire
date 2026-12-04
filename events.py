@@ -112,7 +112,7 @@ AUTH = (r"(gst|cgst|sgst|igst|goods and services tax|customs|excise|service tax|
 REVERSAL = (r"(no penalty|(dropp\w*|withdr\w*|cancell?\w*) (the )?(total |entire |whole )?(tax )?demand|penalty (was |has been |is )?(deleted|dropped|waived|set aside|quashed)|"
             r"set aside|quash\w*|in favou?r of the (company|bank|appellant)|favou?rable|"
             r"nullif\w*|annul\w*|(demand|penalty|order)s? (stands? |has been |was |is )?(dropped|deleted|withdrawn|cancelled|revoked)|"
-            r"\ballowed the appeals?|appeals? (is |are |has been |have been |was )?\ballowed|"
+            r"\ballow(ed|ing) the appeals?|appeals? (is |are |has been |have been |was )?\ballowed|"
             r"refund|reduced from|no (such )?demand)")
 
 EVENTS = [
@@ -130,13 +130,13 @@ EVENTS = [
             r"revised (intimation|disclosure)|\(revised\)|extension of (the )?(letter of (award|acceptance|intent)|\bloa\b|contract|work order|order)|revision (in|of|to) (the |our )?(earlier |previous )?(intimation|disclosure|letter)|inadvertent(ly)? (error|typographical)|"
             r"in continuation (of|to) our (earlier |previous )?(intimation|disclosure|letter)[^|]{0,600}(has |have )?(executed|signed|entered into)[^|]{0,60}(agreement|\bppa\b|contract)"),
     dict(id="BID-L1", event="Lowest/highest bidder, not yet awarded", dir=0, dominant=True, where="any",
-         rx=r"(declared|emerged|stood|been) (as )?(the )?(l-?1|lowest bidder|h-?1|highest bidder)",
+         rx=r"(declared|emerge\w*|stood|been) (as )?(the )?(l-?1|lowest bidder|h-?1|highest bidder)",
          block=r"(letters? of (award|acceptance|intent)|\blo[ai]\b|work orders? (has been |was )?(received|issued)|purchase orders? (has been |was )?received|contract win|has (now )?received)",
          window=600),
     dict(id="EMPANEL", event="Empanelled as a vendor, no order yet", dir=0, dominant=True, where="any",
          rx=r"\bempanel\w*"),
     dict(id="FRAMEWORK", event="Framework agreement / potential business, no firm order", dir=0, dominant=True, where="text",
-         rx=r"(framework agreement|potential (export )?suppl|indicative (programme|program|value|ceiling)|memorandum of understanding|\bmou\b)"),
+         rx=r"(framework agreement|potential (export )?suppl\w*|indicative (programme|program|value|ceiling)|memorandum of understanding|\bmou\b)"),
     dict(id="ARBITRATION", event="Arbitration or court outcome, not an order", dir=0, dominant=True, where="any",
          rx=r"\barbitra(l|tion|tor|tors)\b"),
     dict(id="ORDER-RELATED", event="Order won by a holding, promoter or merging company, not the company or a subsidiary", dir=0, where="text",
@@ -154,13 +154,20 @@ EVENTS = [
             r"(letter of (award|acceptance|intent)|\bloa\b|order|contract) .{0,120}(has been|was|stands) (cancell?ed|terminated|withdrawn))"),
     dict(id="ORDER-ASSOC", event="Order won by an associate company, not the company or a subsidiary", dir=0, where="any",
          rx=r"\b(our |its |the company'?s? |an )?associate (company|companies|entity|concern)\b"),
+    # headline only (owner's decision, 5 Dec 2026): the order phrase may be
+    # found in the PDF, so these must keep the filing grey on their own
+    dict(id="ORDER-GIVEN", event="Award given by the company, or between its own subsidiaries", dir=0, dominant=True, where="text",
+         rx=r"letters? of (award|acceptance|intent) (has been |was )?(issued |given |granted )?to (m/?s\.? )?(?!(the )?(company|us|our|its|consortium|joint venture|jv)\b|\W)|"
+            r"both (the )?subsidiaries|intra.?group"),
+    dict(id="LAND", event="Land allotment or lease, not an order", dir=0, dominant=True, where="text",
+         rx=r"allot\w* of (the )?land|land (allot\w*|lease|parcel)|acres? of land|(lease|leasing) of (the )?land|annual lease"),
     dict(id="BANK-STRIKE", event="Industry-wide bank strike notice", dir=0, dominant=True, where="any",
          rx=r"united forum of bank unions|\bufbu\b|aibea|aiboc|all india (bank )?strike|bank strike"),
 
     # ---------------------------------------------------------- favourable
     dict(id="RULING-FAV", event="Ruling in the company's favour", dir=+1, where="any",
          rx=r"(favou?rable (\w+ )?(final )?order|order in (our|its|the company's) favou?r|in favou?r of the (company|bank|appellant)|"
-            r"\ballowed the appeals? (filed|preferred) by the (company|bank|appellant)|"
+            r"\ballow(ed|ing) the appeals? (filed|preferred) by the (company|bank|appellant)|"
             r"appeals? (filed|preferred) by the (company|bank).{0,40}(is |are |has been |have been |was )?\ballowed|"
             r"(set aside|quash\w*|delet\w*|nullif\w*|annul\w*) .{0,60}(demand|penalty|order|assessment)|"
             r"(demand|penalty) (of rs\.? ?[\d,\.]+ ?(crores?|lakhs?)?.{0,30})?(stands? |has been |was |is )?(set aside|quashed|deleted|dropped|annulled|nullified)|"
@@ -177,7 +184,9 @@ EVENTS = [
          rx=r"(ratings?|outlook)\b.{0,80}\bupgrad\w+|\bupgrad\w+ .{0,80}\b(ratings?|outlook)\b|outlook (has been )?(revised|changed|improved) (from \W?\w+\W? )?to \W?positive|"
             r"outlook (has been )?(revised|changed|improved) from \W?negative\W? to \W?stable|(revis\w+|chang\w+|improv\w+) (the )?outlook .{0,25}from \W?negative\W? to \W?(stable|positive)|\w+/positive.{0,40}outlook revised from \W?stable",
          # a form whose column lists the options "new/ upgrade/ downgrade/ reaffirm"
-         block=r"\b(in case|if|in the event|should|whenever)\b.{0,40}\b(ratings?|upgrad\w*)\b|(new|positive|negative|stable|assigned|reaffirm\w*|downgrade|withdraw\w*)\s?/\s?(upgrad|downgrad)|upgrad\w*\s?/\s?(downgrad|rating|reaffirm|withdraw|other)", window=40),
+         block=r"\b(in case|if|in the event|should|whenever)\b.{0,40}\b(ratings?|upgrad\w*)\b|(new|positive|negative|stable|assigned|downgrad\w*|withdraw\w*)\s?/\s?(upgrad\w*|downgrad\w*)|upgrad\w*\s?/[^|]{0,30}\bdowngrad\w*|upgrade\s?/\s?(ratings?|re-?affirm\w*|withdraw\w*|other)\b|(new|upgrade)\s?,[^.|]{0,40}\bdowngrad\w*|"
+               # rating letters list what "could lead to an upgrade" (26 Nov 2026: IIFL Finance)
+               r"\b(could|may|might|would)\b.{0,30}\bupgrad\w*|factors|sensitivit\w*", window=40),
     dict(id="ORDER-WIN", event="Order or contract win", dir=+1, where="any",
          rx=r"(\border win\b|contract win|(\breceiv(e|ed|es|ing)\b|\bsecur(e|ed|es|ing)\b|\bbag(s|ged)?\b|won|win|award\w*|receipt of|bagging) .{0,80}"
             r"\b(orders?|contracts?|letters? of (award|intent|acceptance)|loa|loi|work orders?|purchase orders?|mandate)\b|"
@@ -188,15 +197,26 @@ EVENTS = [
          block=r"(\b(find|found|is|are|be|in) (it |them |the same )?in (good |proper )?order\b|(it|them|this|same|above) in (good |proper )?order\b|exemption order|sebi\W.{0,40}\border|consumer (disputes|forum|commission|court)|redressal|enforcement directorate|seizure|(provisional )?attachment order|order of attachment|labour (court|commissioner)|(earlier|previous) (announcements?|intimations?|disclosures?|letters?)[^.]{0,120}\b(wherein|in which) (we|the company) (had )?(informed|intimated)|(revised|additional|further) scope|(under|in) (the )?existing contract|sample orders?|\bin order to\b|world record|\bexpo\b|awards? (for|of) excellence|\bawards? 20\d\d|awarded (at|in) the [^.]{0,60}awards?\b|award(s)? (ceremony|function)|"
                r"annual general meeting|\bagm\b|\broc\b|penalty|order.in.original|order.in.appeal|\boio\b|assessment (order|year)|appeal|appellate|tribunal|nclt|\bcourt\b|motion|"
                r"sebi (has )?(passed|issued|order)|order (passed|issued) by (the )?(sebi|securities and exchange board)|"
-               r"demand|show.?cause|compounding|settlement|adjudicat|commissioner|customs|excise|income.?tax|"
-               r"gst (department|dept|authorit|officer|order)|goods and services tax act|registrar of companies|rera|"
+               r"demand|show.?cause|compounding|settlement|adjudicat\w*|commissioner|customs|excise|income.?tax|"
+               r"gst (department|dept|authorit\w*|officer|order)|goods and services tax act|registrar of companies|rera|"
                r"pollution control|regulatory|statutory authority|trai|telecom regulatory|financial disincentive|"
                r"clarification|corrigendum|correction|competition commission|approval of the scheme|scheme of|"
                r"regional director|section 441|\brd order|environment(al)? compensation|"
                r"\bawarding (of )?(the )?contracts? .{0,100}\bto\b|(placed|placing) (an |the )?(purchase |work )?orders? (on|with)|status of (the )?(order )?execution|"
                r"amendment\s?(of|in|to)|\bamended\b|placement of (the |a )?(purchase |work )?orders? on|has placed (the )?(following |an? )?(purchase |work )?orders?|"
                r"cancell?ation of (the |a )?(letter|order|contract|loa|loi|work order|purchase order)|(letter of award|loa|order|contract) .{0,120}(has been|was|stands) (cancell?ed|terminated|withdrawn)|"
-               r"non.?binding (letter of intent|loi|term sheet|memorandum)|proposed acquisition|(earlier|previous) (intimation|disclosure).{0,160}(loa|letter of (acceptance|award|intent)))"),
+               r"non.?binding (letter of intent|loi|term sheet|memorandum)|proposed acquisition|(earlier|previous) (intimation|disclosure).{0,160}(loa|letter of (acceptance|award|intent))|"
+               # owner's decision, 5 Dec 2026, from the 16 Oct - 1 Dec review:
+               # a name-change order, an RBI order, a loan sanction order, land,
+               # the company or its subsidiary handing out the award, an award
+               # already announced, papers "in order", trial orders, acquisitions
+               r"name change|change (of|in) (the )?name|\brbi\b|reserve bank|sanction (order|letter)|"
+               r"allot\w* of (the )?land|land (allot\w*|lease|parcel)|acres? of land|(lease|leasing) of (the )?land|annual lease|"
+               r"letters? of (award|acceptance|intent) (has been |was )?(issued |given |granted )?to (m/?s\.? )?(?!(the )?(company|us|our|its|consortium|joint venture|jv)\b|\W)|"
+               r"\b(award\w*|issued|placed|given)( of (the |an? )?(orders?|contracts?|loa|letters? of award))? by [^.|]{0,80}, (a|an|its|our)\s+([\w-]+\s+)?(wholly.owned\s+)?(step.down\s+)?subsidiary|both (the )?subsidiaries|intra.?group|"
+               r"update in (the )?intimation|in continuation (of|to) (the |our )?(earlier |previous )?(announcements?|intimations?|disclosures?)((?!\b(we|this is|pleased|wish|hereby|now)\b)[^.|]){0,120}\b(about|regarding|for|of) (the )?receipt of|"
+               r"\b(information|disclosures?|documents?|records?|papers?) (are |is )?in (good |proper )?order|trial (purchase )?orders?|"
+               r"agreement to acquire|acquisition of [^.]{0,40}\bstake|\bstake in\b|share purchase agreement)"),
     dict(id="COMMISSION", event="Plant commissioned / production started", dir=+1, where="any",
          rx=r"(successfully commissioned|has (been )?(fully |successfully )?commissioned|commissioning of (a |the )?[\d\.]+ ?(mw|mwp|kw|tpa|tpm|mtpa)|"
             r"commence\w* (of )?(its |the )?commercial (production|operations?)|commercial operation date|"
@@ -206,10 +226,12 @@ EVENTS = [
          block=r"(target entity|name of the target|acquir\w* (\w+ ){0,3}shares|captive (power|consumer|user)|for (its |our )?(reputed )?clients|executed for|on behalf of|proposed|expected to be|will be commissioned|scheduled|"
                r"postpon\w*|delay\w*|deferr?\w*|pilot plant|(retail|multi.?brand|new) (store|showroom)s?|"
                r"on (an )?epc basis|being executed by|epc (contract|contractor)|commissioning certificate|"
-               r"\b(for|at) ([a-z&.]+ ){1,4}(private )?(limited|ltd)\b)", window=300),
+               r"\b(for|at) ([a-z&.]+ ){1,4}(private )?(limited|ltd)\b|group company of\b|by (a |its |our |the )?group compan\w*|not yet|yet to|subscri\w* to (the )?equity|equity investment)", window=300),
     dict(id="DRUG-OK", event="Drug regulator: clean inspection / approval", dir=+1, where="any",
          rx=r"((zero|nil|no) (form )?(483 )?observations?|without any (form )?483|"
-            r"establishment inspection report|\beir\b|voluntary action indicated|\bvai\b|no action indicated|\bnai\b|"
+            r"establishment inspection report|voluntary action indicated|no action indicated|"
+            # the bare letters only next to an FDA / inspection word ("submitted vai mail")
+            r"(us ?fda|fda|food and drug|inspection|audit)[^.|]{0,120}\b(eir|vai|nai)\b|\b(eir|vai|nai)\b[^.|]{0,120}(us ?fda|fda|food and drug|inspection)|receiv\w* (an? |the )?eir\b|"
             r"(not related to|non-?)\s?gmp|no gmp observation|"
             r"(usfda|us fda|fda).{0,60}(final|tentative) approval|(final|tentative) approval.{0,60}(usfda|us fda|fda))"),
     dict(id="BUYBACK-NEW", event="New buyback approved by the board", dir=+1, where="text",
@@ -231,7 +253,7 @@ EVENTS = [
             r"(management|board|functioning|conduct|governance|transactions?|accounts|financial statements|related part\w*|evaluation|chair\w*|audit|disclos\w*)|"
             r"(unable|not able|cannot) to (effectively )?discharge[^.;]{0,40}(duties|responsibilit\w*|role)|in protest|"
             r"irregularit\w*|non-?cooperation|(was|were|been) (kept|left) in the dark)",
-         need=r"(?<!non-)(?<!non )(?<!non)independent director[\s\S]{0,4000}(resign|cessation|step(ped)? down)|(resign|cessation|step(ped)? down)[\s\S]{0,4000}(?<!non-)(?<!non )(?<!non)independent director",
+         need=r"(?<!non-)(?<!non )(?<!non)independent director[\s\S]{0,4000}(resign\w*|cessation|step(ped)? down)|(resign\w*|cessation|step(ped)? down)[\s\S]{0,4000}(?<!non-)(?<!non )(?<!non)independent director",
          need_window=6000,
          # standard form lines ("whether the resignation is on account of any
          # disagreement") and plain denials never count; "no OTHER material
@@ -259,7 +281,7 @@ EVENTS = [
     dict(id="COMPOUNDING", event="Compounding / settlement with regulator", dir=-1, where="any",
          rx=r"(compounding (order|fee)|settlement order|consent order|settlement (application|proceedings).{0,60}(order|passed))"),
     dict(id="SEBI-ACTION", event="SEBI / exchange penal action", dir=-1, where="any",
-         rx=r"(sebi.{0,80}(order|directions?|penalty|adjudicat\w+).{0,80}(against|non.?complian|violat|alleged)|"
+         rx=r"(sebi.{0,80}(order|directions?|penalty|adjudicat\w+).{0,80}(against|non.?complian\w*|violat\w*|alleged)|"
             r"(against|on) the (company|noticee).{0,40}sebi|"
             r"\b(nse|bse|exchanges?|mse)\b.{0,60}\b(levied|imposed|fined|fines?)\b|\bfines? .{0,40}(levied|imposed) by (the )?(nse|bse|exchange)|"
             r"securities appellate tribunal.{0,120}dismiss\w*|\bsat\b.{0,80}dismiss\w*)",
@@ -269,7 +291,8 @@ EVENTS = [
             r"(enforcement directorate|\bed\b|income.?tax|gst|sebi|cbi|dggi|directorate)|"
             r"(enforcement directorate|\bed\b|sebi|gst|income.?tax|dggi|cbi).{0,80}(conducted|initiated|carried out) (a )?\b(search|raid|survey))",
          block=r"rated entity|latest rating|(concluded|completed).{0,300}(no (material )?(impact|liability)|input tax credit|eligible to avail)|"
-               r"(no (material )?(impact|liability)|input tax credit|eligible to avail).{0,300}(concluded|completed)", pdf_block=True, window=400),
+               r"(no (material )?(impact|liability)|input tax credit|eligible to avail).{0,300}(concluded|completed)|"
+               r"conclusion of [^.|]{0,40}\b(search|survey|raid|inspection)|(search|survey|raid)\w* [^.]{0,60}(has been |have been |was |were |stands? )?(concluded|completed)", pdf_block=True, window=400),
     dict(id="DEFAULT", event="Default on interest / principal", dir=-1, where="any",
          # an actual event only: "has defaulted on", "delay in payment of
          # interest due on <date>". The quarterly default-disclosure form and
@@ -286,6 +309,12 @@ EVENTS = [
             r"accident (at|in) (the )?(plant|factory|unit|facility|site))",
          block=r"(operations? (was |were |are |is )?(resumed|normal|not (affected|disrupted|impacted))|no (material )?(financial )?(loss|impact)|"
                r"insurance claim .{0,40}(settled|received)|restored)", pdf_block=True),
+    # a headline about a follow-up to an incident, not the incident (5 Dec 2026
+    # review: Neogen, Amber, Gini Silk, Angel Fibers). Headline only: a first
+    # report's PDF often says "brought under control" or "will update".
+    dict(id="FIRE-UPDATE", event="Follow-up to an earlier incident", dir=0, dominant=True, where="text",
+         rx=r"(update\w*|resum\w*|revoc\w*|revok\w*|insurance claim|clarification|minor)[^|]{0,120}(fire|explosion|blast|accident)|"
+            r"(fire|explosion|blast|accident)\w*[^|]{0,120}(update\w*|resum\w*|revoc\w*|revok\w*|insurance claim|clarification)"),
     dict(id="SHUTDOWN", event="Plant shutdown / closure order", dir=-1, where="text",
          rx=r"(closure (order|direction)|order(ed)? .{0,40}closure|(plant|unit|factory|operations?) .{0,40}(shut ?down|suspended|halted)|lock.?out declared)",
          block=r"(resum\w+|restored|normal|set aside|quash\w*|stay\w*|revoked)"),
@@ -312,7 +341,7 @@ EVENTS = [
          block=r"(fraudulent borrower|wilful defaulter or a fraudulent|writ petition)"),
     dict(id="PLEDGE-NEW", event="Pledge created / invoked", dir=-1, where="any",
          rx=r"creation of (the )?(pledge|encumbrance)|pledge (created|invoked)|invocation of (the )?(pledge|encumbrance)",
-         block=r"no (further|new) (pledge|encumbrance)|increase in .{0,40}(amount|facilit)"),
+         block=r"no (further|new) (pledge|encumbrance)|increase in .{0,40}(amount|facilit\w*)"),
 
     # ------------------------------------------- recognised, not coloured
     dict(id="REG-ORDER", event="Order from a tax or regulatory authority", dir=0, where="any",
@@ -476,11 +505,52 @@ for e in EVENTS:
     e["_block"] = re.compile(whole_words(e["block"])) if e.get("block") else None
     e["_need"] = re.compile(whole_words(e["need"])) if e.get("need") else None
 
+# Kinds of PDF that report something else, so an event named inside them is
+# never the filing's news (owner's decision, 5 Dec 2026): in the 16 Oct -
+# 1 Dec review about 30 of 59 wrong colours came from these. Order wins, tax
+# demands, fires and raids were read out of results statements, credit-rating
+# letters, board-meeting outcomes and deviation statements. Each entry: the
+# name, the phrase that identifies it near the top of the PDF, and the
+# coloured rules it may still give (a rating letter can still show an upgrade).
+DOC_TYPES = [
+    ("results statement",
+     r"statement of (the )?(standalone |consolidated )?(and (standalone |consolidated ))?(un-?audited |audited |reviewed )?"
+     r"(standalone |consolidated )?(and (standalone |consolidated ))?financial results|limited review report|"
+     r"(un-?audited|audited) (standalone |consolidated )?(and (standalone |consolidated ))?financial results (of|for) the "
+     r"(quarter|half|year|period|nine months)", ()),
+    ("credit rating letter",
+     r"rating rationale|(intimation|disclosure|information) (of|regarding|about|on|in respect of|under)[^.]{0,60}\bcredit ratings?\b|"
+     r"\b(crisil|icra|care ratings|careedge|care edge|india ratings|acuite|acuité|infomerics|brickwork)\b[^.]{0,160}"
+     r"\b(has |have )?(assigned|reaffirmed|re-affirmed|upgraded|downgraded|revised|rated)\b",
+     ("RATING-DOWN", "RATING-UP")),
+    ("deviation statement",
+     r"statement of deviation|monitoring agency report|deviation (or|/|and|&) variation|\bno deviation", ()),
+    ("board meeting outcome",
+     r"outcome of (the )?(meeting of (the )?)?(board|directors)|(board of directors|the board)[^.]{0,40}\bat (its|their) meeting held on",
+     ()),
+    ("name change", r"change (of|in) (the )?name\b|\bname change\b", ()),
+    ("incorporation",
+     r"incorporation of (a |an |the )?(new )?(wholly.owned |step.down )?(subsidiary|spv|special purpose vehicle|joint venture)",
+     ()),
+]
+_DOC = [(n, re.compile(rx), set(allow)) for n, rx, allow in DOC_TYPES]
+DOC_HEAD = 2000       # characters from the top of the PDF that say what it is
+
+
+def doc_type(p):
+    """(kind, rules allowed) when the PDF is one of DOC_TYPES, else (None, None)."""
+    head = p[:DOC_HEAD]
+    for name, rx, allow in _DOC:
+        if rx.search(head):
+            return name, allow
+    return None, None
+
+
 # A fingerprint of every pattern: PDF findings saved under older rules are
 # read again (run.py) so a rule fix also reaches PDFs read before it.
 import hashlib as _hashlib
 RULES_VERSION = _hashlib.sha1(repr([(e["id"], e["rx"], e.get("block"), e.get("need"), e.get("window"))
-                                    for e in EVENTS]).encode()).hexdigest()[:10]
+                                    for e in EVENTS] + [DOC_TYPES, DOC_HEAD]).encode()).hexdigest()[:10]
 
 WINDOW = 160          # characters either side of a match checked for reversals
 NEED_WINDOW = 400     # context that must contain the authority for TAX-DEMAND
@@ -551,7 +621,7 @@ REGULATOR_CATEGORY = re.compile(r"action\(s\) (taken|initiated)|orders? passed|p
 ORDER_VETO = {"REG-ORDER", "TAX-DEMAND", "COMPOUNDING", "SEBI-ACTION", "BID-L1", "EMPANEL",
               "ORDER-UPDATE", "COURT-STEP", "NCLT-SCHEME",
               "ORDER-PLACED", "ORDER-CANCEL", "ORDER-ASSOC", "ARBITRATION",
-              "SAMPLE-ORDER", "ORDER-RELATED"}
+              "SAMPLE-ORDER", "ORDER-RELATED", "ORDER-GIVEN", "LAND"}
 
 
 def text_hits(row, blocked=None):
@@ -574,8 +644,16 @@ def scan_pdf(row, pdf_text):
         return {"hits": [], "blocks": [], "v": RULES_VERSION}
     hits = [{"rule": h["rule"], "phrase": h["phrase"], "lost": h["lost"]}
             for h in _hits(p, "pdf")]
+    # a PDF that is some other kind of document gives no colour (it still
+    # gives its neutral findings, which can only keep a filing grey)
+    doc, allow = doc_type(p)
+    if doc:
+        hits = [h for h in hits if _dir(_BY_ID[h["rule"]]) == 0 or h["rule"] in allow]
     blocks = [e["id"] for e in EVENTS if e.get("pdf_block") and e["_block"].search(p)]
-    return {"hits": hits, "blocks": blocks, "v": RULES_VERSION}
+    out = {"hits": hits, "blocks": blocks, "v": RULES_VERSION}
+    if doc:
+        out["doc"] = doc
+    return out
 
 
 def _expand(h):
@@ -707,7 +785,20 @@ def weight(row, sev):
         return 2 if (_ACTUAL_DEVIATION.search(t) and not _NO_DEVIATION.search(t)) else 1
     if lab == "Buyback in progress" and sev == 2:
         return 1
+    # owner's decision, 5 Dec 2026 (16 Oct - 1 Dec: 42 and 55 filings):
+    # NSE's routine takeover-code shareholding reports (Reg 10(5), 10(6), 29,
+    # 31) and its "change in auditors" (mostly rotations; a resignation has
+    # its own NSE category) are Notable, not Critical. An open offer stays
+    # Critical, and so does an auditor change that says "resign".
+    if lab == "Takeover disclosure" and sev == 3:
+        return 3 if _OPEN_OFFER.search(row.get("hl") or "") else 2
+    if lab == "Auditor change" and sev == 3:
+        return 3 if _RESIGN.search((row.get("hl") or "") + " " + (row.get("subj") or "")) else 2
     return sev
+
+
+_OPEN_OFFER = re.compile(r"open offer|public announcement|detailed public statement|letter of offer", re.I)
+_RESIGN = re.compile(r"\bresign", re.I)
 
 
 # Rules allowed to colour a row. Every other rule still names the event and

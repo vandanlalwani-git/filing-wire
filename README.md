@@ -86,16 +86,24 @@ The decision is made in three layers, from the broadest to the most specific.
 1. **Weight (severity).** This comes from the category the company filed
    under on each exchange, mapped in [`taxonomy.json`](taxonomy.json) and
    [`taxonomy_nse.json`](taxonomy_nse.json). Some headline phrases override
-   the category. Filings that carry no company news are weighted down: an
-   exchange's price or volume query (unless it is about a news story) and
-   creditors' committee meeting notices are Notable, not Critical; "no
-   deviation" statements and daily buyback reports are Routine.
+   the category. These phrases are matched without the company's own name,
+   so a company called "... Fire Protection" is not a fire. Filings that
+   carry no company news are weighted down: an exchange's price or volume
+   query (unless it is about a news story), creditors' committee meeting
+   notices, routine takeover-code shareholding reports (an open offer stays
+   Critical) and NSE's "change in auditors" (a resignation stays Critical)
+   are Notable, not Critical; "no deviation" statements and daily buyback
+   reports are Routine.
 2. **Direction (colour).** Phrase rules in [`events.py`](events.py) read the
    filing's own text and, where text alone is not enough, its PDF. Keywords
    match whole words or exact phrases only. Blocking phrases stop known false
    matches (for example, an order won by a holding company, or a sample
-   order). If two rules point opposite ways, or if the BSE and NSE copies
-   disagree, the filing stays Unclassified.
+   order, or a follow-up to an earlier fire). A PDF that is a results
+   statement, a credit-rating letter, a board-meeting outcome, a deviation
+   statement, a name change or an incorporation never gives a colour of its
+   own (a rating letter can still show an upgrade or downgrade). If two
+   rules point opposite ways, or if the BSE and NSE copies disagree, the
+   filing stays Unclassified.
 3. **Quarterly results.** These are decided by numbers in
    [`results.py`](results.py), as shown in the table below.
 
@@ -122,7 +130,7 @@ which figure and basis applied.
 Eighteen rules can colour a filing: the sixteen event rules below, a PDF
 check for pledges, and the results rule. The common ones were switched on
 only after a blind test, scoring at least 95% right on fresh filings that
-were labelled by hand before the rule was run on them. The other 37 event
+were labelled by hand before the rule was run on them. The other 38 event
 rules still name the event, but leave it Unclassified.
 
 | Favourable | Adverse |
@@ -207,7 +215,7 @@ a timeout.
 ├── run.py              Collector: fetch, classify, pair, enrich, colour, write
 ├── classify.py         BSE category → label / severity / direction
 ├── merge.py            NSE classification; pairing BSE ↔ NSE duplicates
-├── events.py           Phrase rules (53), whole-word matching, PDF checks
+├── events.py           Phrase rules (54), whole-word matching, PDF checks
 ├── enrich.py           PDF text: amounts, pledge details
 ├── results.py          Quarterly results from reported figures
 ├── directory.py        Company directory from NSE and BSE lists
