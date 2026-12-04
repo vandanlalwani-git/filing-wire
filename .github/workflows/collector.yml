@@ -105,7 +105,7 @@ jobs:
     timeout-minutes: ${{ (inputs.backfill_from || inputs.refetch_from || inputs.repair_from) && 45 || 10 }}
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.deploy2.outputs.page_url }}
     steps:
       - uses: actions/checkout@v6
 
@@ -211,7 +211,36 @@ jobs:
         with:
           path: site
 
+      # From 19 Nov 2026 the deploy often failed with "No artifacts named
+      # github-pages": it looked for the uploaded site a tenth of a second
+      # after the upload, before GitHub listed it (up to 159 of 286 runs a
+      # day, gaps of up to 65 minutes). So: wait until GitHub lists it, and
+      # if the deploy still fails, wait and try once more. The failure comes
+      # before any deployment is created, so the second try is allowed.
+      - name: Wait until GitHub lists the uploaded site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 12); do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages" \
+                  --jq '.total_count' 2>/dev/null || echo 0)
+            if [ "${n:-0}" -gt 0 ]; then echo "listed after $(( (i - 1) * 5 )) s"; exit 0; fi
+            sleep 5
+          done
+          echo "::warning::GitHub has not listed the uploaded site after 60 s; trying the deploy anyway"
+
       - id: deploy
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+
+      - name: Wait before the second try
+        if: steps.deploy.outcome == 'failure'
+        run: |
+          echo "::warning::The first deploy failed; trying once more in 45 s"
+          sleep 45
+
+      - id: deploy2
+        if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v4
 
       # On 29 Oct 2026 GitHub Pages accepted every deployment for 3 hours,
@@ -222,7 +251,7 @@ jobs:
       # the same run is refused by GitHub.)
       - name: Check the live site is current
         env:
-          PAGE: ${{ steps.deploy.outputs.page_url }}
+          PAGE: ${{ steps.deploy.outputs.page_url || steps.deploy2.outputs.page_url || 'https://vandanlalwani-git.github.io/filing-wire/' }}
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force_republish }}
         run: |
