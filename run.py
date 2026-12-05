@@ -527,7 +527,7 @@ def enrich(shown, cache, bse_sess, nse_sess, budget, enabled, log):
             # an entry read before events.py existed has no "ev"; read it again
             # once, unless the PDF can never give text
             if done and want_ev and entry["s"] in ("amount", "pledge", "no_match") \
-                    and (entry.get("ev") or {}).get("v") != events.RULES_VERSION:
+                    and not events.pdf_current(entry.get("ev"), row):
                 done = False
             if done:
                 stats["cache_hits"] += 1
@@ -903,7 +903,7 @@ def colour(rows, days, cache, rcache=None):
             r["dc"] = "neutral" if events.is_pledge_pdf(r) else r["dir"]
         entry = cache.get(cache_key(r)) if r.get("att") else None
         info = (entry or {}).get("ev")
-        if info is not None and info.get("v") != events.RULES_VERSION:
+        if info is not None and not events.pdf_current(info, r):
             info = None                       # read under older rules: read again first
         if info is None and entry and (entry["s"] in ("scanned", "not_pdf", "unreadable")
                                        or (entry["s"] == "fetch_failed"
@@ -1209,7 +1209,7 @@ def repair(data_dir, first, last, log=print, fetch=True):
         if fetch and read < REPAIR_PDF_BUDGET:
             def _stale(r):
                 e = cache.get(cache_key(r)) or {}
-                return "ev" in e and e["ev"].get("v") != events.RULES_VERSION
+                return "ev" in e and not events.pdf_current(e["ev"], r)
             need = [r for r in mine if not r.get("dup_of") and r.get("att")
                     and (_stale(r)                      # read before under older rules
                          or ("ev" not in (cache.get(cache_key(r)) or {})

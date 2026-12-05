@@ -668,6 +668,29 @@ def _expand(h):
 PDF_CHECK = {"ORDER-WIN", "SEARCH"}      # a search notice may already report its conclusion
 
 
+# A PDF read under the previous rules that found nothing gives the same answer
+# under the current ones: the 5 Dec 2026 change only removes colours, except
+# for filings whose own text names an order or a raid (a new "L-1 bid" or
+# "framework" finding can keep them grey) or an independent director's
+# resignation (the governance rule works again). Those are read again; the
+# other ~13,000 are not. Keyed by the current version, so the next rule
+# change switches this off by itself.
+_EMPTY_STILL_VALID = {"f4b7fc9a5f": {"d38f0ac797"}}
+
+
+def pdf_current(info, row):
+    """True when PDF findings cached as `info` can be used under the current rules."""
+    if not info:
+        return False
+    v = info.get("v")
+    if v == RULES_VERSION:
+        return True
+    if v in _EMPTY_STILL_VALID.get(RULES_VERSION, ()) and not info.get("hits") \
+            and not info.get("blocks"):
+        return not (text_events(row) & (PDF_CHECK | {"JC-ID-RESIGN"}))
+    return False
+
+
 def needs_pdf(row):
     """True when the filing's own text names no decisive event, or names one
     that is only coloured after the PDF has been checked."""
