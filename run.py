@@ -1015,6 +1015,10 @@ def result_outcome(r, rcache):
     the row to the word rules."""
     if not rcache or not results.is_result(r) or not r.get("sc"):
         return None
+    skip = results.not_news(r)
+    if skip:
+        return {"dir": "neutral", "rule": "RESULTS", "event": results.EVENT, "text": None,
+                "reason": "%s: %s" % (results.EVENT, skip), "by": "data"}
     e = rcache.get(_rkey(r))
     if e and not e.get("final") and e.get("prev"):
         e = dict(e["prev"], final=True)          # being looked up again: keep what was shown

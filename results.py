@@ -52,24 +52,52 @@ def _num(s):
         return None
 
 
+# "quarter ended 31 March 2015", "31.03.2015" or "March 31, 2015"
+_ENDED = re.compile(r"(quarter|period|year|months?)\s*(and[\w ]{0,30})?ended\s*(on\s*)?(\d{1,2})?(st|nd|rd|th)?[\s.,/-]*"
+                    r"(jan\w*|feb\w*|mar\w*|apr\w*|may|jun\w*|jul\w*|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*|0?[369]|12)[\s.,/-]*"
+                    r"(?:\d{1,2}(?:st|nd|rd|th)?[\s.,/-]+)?(20\d\d)(?!\d)")
+
+
 def quarter_end(row):
     """The quarter a results filing is about: named in its own text when it
     says so, else the last quarter that ended before the filing month."""
     d = datetime.strptime(row["ts"][:10], "%Y-%m-%d")
     t = ((row.get("subj") or "") + " " + (row.get("hl") or "")).lower()
-    m = re.search(r"(quarter|period|year|months?)\s*(and[\w ]{0,30})?ended\s*(on\s*)?(\d{1,2})?(st|nd|rd|th)?[\s.,/-]*"
-                  r"(jan\w*|feb\w*|mar\w*|apr\w*|may|jun\w*|jul\w*|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*|0?[369]|12)[\s.,/-]*(20\d\d)", t)
-    if m:
+    ends = []
+    for m in _ENDED.finditer(t):
         mon = m.group(6)
         mo = int(mon) if mon.isdigit() else MONTHS[mon[:3]]
         if mo in (3, 6, 9, 12):
-            return int(m.group(7)), mo
+            ends.append((int(m.group(7)), mo))
+    # several quarters named (a list, or a comparison): the latest one over
+    past = [e for e in ends if e < (d.year, d.month)]
+    if ends:
+        return max(past) if past else ends[0]
     y, mo = d.year, d.month - 1
     while mo not in (3, 6, 9, 12):
         mo -= 1
         if mo == 0:
             y, mo = y - 1, 12
     return y, mo
+
+
+# A letter about results that are late, not the results themselves
+_LETTER = re.compile(r"^\W*(clarification|disclosure|intimation|submission|explanation|reply|response|reasons?)\b"
+                     r"[^.]{0,60}\b(reasons?|non.?disclosure|delay\w*|non.?submission)\b", re.I)
+_WITH_RESULTS = re.compile(r"\b(along ?with|together with|enclos\w*|attach\w*|approved)\b", re.I)
+OLD_DAYS = 366
+
+
+def not_news(row):
+    """Why a results filing gets no colour whatever the figures say, or None
+    (owner's decision, 22 Dec 2026)."""
+    hl = row.get("hl") or ""
+    if _LETTER.search(hl) and not _WITH_RESULTS.search(hl):
+        return "a letter about late results, not the results themselves"
+    y, mo = quarter_end(row)
+    if (datetime.strptime(row["ts"][:10], "%Y-%m-%d") - datetime(y, mo, 28)).days > OLD_DAYS:
+        return "results for a quarter more than a year old"
+    return None
 
 
 def qcode(y, mo):
