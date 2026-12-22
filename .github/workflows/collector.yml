@@ -120,13 +120,27 @@ jobs:
       - name: Load the record book from the data branch
         run: |
           mkdir -p data
-          if git ls-remote --exit-code --heads origin data > /dev/null 2>&1; then
+          # Exit code 2 is the only answer that means "there is no data
+          # branch". Anything else (a network failure, GitHub busy) stops the
+          # run: on 11 Dec 2026 a 7-second failure here started an empty
+          # record book, which then replaced 90 days of history.
+          rc=0
+          timeout 60 git ls-remote --exit-code --heads origin data > /dev/null 2>&1 || rc=$?
+          if [ "$rc" -eq 0 ]; then
             timeout 120 git fetch --depth=1 origin data
             git archive FETCH_HEAD | tar -x -C data
             echo "loaded $(find data -type f | wc -l) files"
-          else
+          elif [ "$rc" -eq 2 ]; then
             echo "no data branch yet - starting an empty record book"
+          else
+            echo "::error::Could not ask GitHub for the record book (exit $rc). Stopping, so nothing is overwritten."
+            exit 1
           fi
+          # how many days inside the 90-day window the book held when loaded,
+          # checked again before saving (older days are trimmed on purpose)
+          cut=$(TZ=Asia/Kolkata date -d '-85 days' +%Y-%m-%d)
+          echo "$cut" > "$RUNNER_TEMP/book_cut"
+          { ls data/book 2>/dev/null || true; } | awk -v c="$cut" '/^20/ && $0 >= c' | wc -l > "$RUNNER_TEMP/book_days_loaded"
 
       - name: Collect
         id: collect
@@ -168,6 +182,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # never save a record book that lost days inside the window it keeps:
+          # a big drop means the saved book was not loaded properly
+          cut=$(cat "$RUNNER_TEMP/book_cut" 2>/dev/null || echo 0)
+          before=$(cat "$RUNNER_TEMP/book_days_loaded" 2>/dev/null || echo 0)
+          after=$({ ls data/book 2>/dev/null || true; } | awk -v c="$cut" '/^20/ && $0 >= c' | wc -l)
+          echo "record book days: $before loaded, $after to save"
+          if [ "${before:-0}" -ge 10 ] && [ "${after:-0}" -lt $(( before - 3 )) ]; then
+            echo "::error::The record book would shrink from $before to $after days. Not saving."
+            exit 1
+          fi
           cd data
           git init -q -b data
           git config user.name "github-actions[bot]"
