@@ -1328,7 +1328,7 @@ def repair(data_dir, first, last, log=print, fetch=True):
             need = [r for r in mine if not r.get("dup_of") and r.get("att")
                     and (_stale(r)                      # read before under older rules
                          or ("ev" not in (cache.get(cache_key(r)) or {})
-                             and ((r["sev"] >= 2 and events.text_events(r) & events.PDF_CHECK)
+                             and ((events.text_events(r) & events.PDF_CHECK)   # any weight, as live
                                   or (r["sev"] >= 1 and events.low_sev_pdf(r)))))]
             if need:
                 if not sess:
