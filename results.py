@@ -12,17 +12,35 @@ attributable to owners of the parent, read from the company's own XBRL on
 NSE; when that is not available (BSE-only company, or the figure left
 blank) the total profit is used and the row says so.
 
-  GREEN  profit up 10% or more and revenue not down; or a loss turned
-         into a profit
-  RED    profit down more than 10%; a profit turned into a loss; or a
-         bigger loss than a year ago
-  GREY   small or mixed changes; a smaller loss (still a loss); a change
-         driven mostly (more than half) by exceptional items; no year-ago
-         figures; no revenue; life insurers (accounting profit is not the
-         measure); companies with figures on neither BSE nor NSE
+Every major line is read, not one number (owner's decision, 22 Dec 2026):
+revenue, other income, profit before one-off (exceptional) items and tax,
+the one-off items themselves, net profit and the owners' share of it. The
+auditor's opinion (NSE's XBRL, or the limited review report in the PDF) and
+what management says about the outlook (the results PDF, or a press
+release / investor presentation / call transcript the company files with
+them) are read too. They can stop a green, never make one.
 
-The expanded row shows the numbers and which profit and basis were used,
-e.g. "Owners' profit +23% YoY, revenue +11% (consolidated)".
+  GREEN  net profit up 10% or more (or a loss turned into a profit), AND
+         profit before one-offs and tax up 10% or more too, AND revenue not
+         down; no qualified audit, no going-concern doubt, no warning about
+         the outlook
+  RED    net profit down more than 10%, turned into a loss, or a bigger
+         loss, AND profit before one-offs and tax down too; or the auditor
+         doubts the company can carry on (going concern) unless the figures
+         are clearly better
+  GREY   everything else: the lines point different ways; small changes;
+         a smaller loss (still a loss); a move made mostly of one-off items
+         or of other income; good figures with a qualified audit or an
+         outlook warning; no year-ago figures; life insurers (accounting
+         profit is not the measure); no figures anywhere
+
+Results are recognised in a results filing, in a board-meeting outcome
+that approves them (BSE), and in NSE's results filings for companies listed
+only on NSE. One company's quarter is coloured once: a board outcome is left
+grey when the company also filed its results separately.
+
+The expanded row shows the numbers, e.g. "Revenue +11%, profit before
+one-offs +18%, owners' profit +23% YoY (consolidated)".
 """
 
 import re
@@ -42,6 +60,36 @@ MONTHS = {m: i + 1 for i, m in enumerate("jan feb mar apr may jun jul aug sep oc
 
 def is_result(row):
     return row.get("src") == "BSE" and row.get("cat") == "Result" and row.get("sub") == "Financial Results"
+
+
+# results inside other filings (owner's decision, 22 Dec 2026)
+_RES_WORDS = re.compile(r"financial results?|\bresults? (for|of) the (quarter|half|period|year|nine months)|"
+                        r"(quarterly|half.yearly|annual) results", re.I)
+_RES_DONE = re.compile(r"approv\w*|adopt\w*|taken on record|submitted|submission of|outcome|enclos\w*|attach\w*", re.I)
+_RES_NOT = re.compile(r"to consider|will consider|is scheduled|scheduled (on|to)|intimation of (the )?(board )?meeting|"
+                      r"newspaper|clipping|publication|advertis\w*|press release|presentation|conference call|"
+                      r"earnings call|con\.? ?call|transcript|trading window|postpon\w*|adjourn\w*|reschedul\w*|"
+                      r"investor meet|analyst|clarification|reasons? for (the )?delay", re.I)
+BSE_OUTCOME_SUBS = {"Outcome of Board Meeting", "Outcome without intimation"}
+NSE_RESULT_SUBS = {"Outcome of Board Meeting", "Integrated Filing- Financial", "Financial Result Updates",
+                   "General Updates", "Updates"}
+
+
+def kind(row):
+    """'filing' (BSE results filing), 'outcome' (a BSE board-meeting outcome
+    that approves results), 'nse' (an NSE results filing) or None."""
+    if is_result(row):
+        return "filing"
+    sub = row.get("sub") or ""
+    if not ((row.get("src") == "BSE" and sub in BSE_OUTCOME_SUBS)
+            or (row.get("src") == "NSE" and sub in NSE_RESULT_SUBS)):
+        return None
+    t = (row.get("subj") or "") + " " + (row.get("hl") or "")
+    if not _RES_WORDS.search(t) or _RES_NOT.search(t):
+        return None
+    if sub != "Integrated Filing- Financial" and not _RES_DONE.search(t):
+        return None
+    return "outcome" if row.get("src") == "BSE" else "nse"
 
 
 def _num(s):
@@ -135,7 +183,14 @@ def _figures(d, cons):
         pat = _num(d.get("Net Profit"))
     if rev is None or pat is None:
         return None
-    return {"end": d.get("Date End"), "rev": rev, "pat": pat, "exc": _exceptional(d)}
+    f = {"end": d.get("Date End"), "rev": rev, "pat": pat, "exc": _exceptional(d)}
+    pbe = _num(d.get("Profit after Interest but before Exceptional Items"))
+    oi = _num(d.get("Other Income"))
+    if pbe is not None and not (pbe == 0 and pat):     # a blank line is not a zero profit
+        f["pbe"] = pbe
+    if oi is not None:
+        f["oi"] = oi
+    return f
 
 
 # ---- owners' share of profit, from the company's own XBRL on NSE ---------
@@ -156,30 +211,46 @@ def _owners_from_xbrl(text):
     return (v / 1e6 if v else None), (i.group(1).strip() if i else None)
 
 
-def owners(bse_sess, nse_sess, sc, cur_end, ly_end):
-    """(current, year_ago) profit attributable to owners of the parent, in
-    Rs million, or (None, None) when NSE does not have both."""
-    time.sleep(DELAY)
-    meta = bse_sess.get(API + "ComHeadernew/w", params={"quotetype": "EQ", "scripcode": sc, "seriesid": ""},
-                        timeout=(10, 30)).json()
-    sym, isin = (meta.get("SecurityId") or "").strip(), (meta.get("ISIN") or "").strip()
+def audit_opinion(text):
+    """'qualified' when the company's XBRL carries a statement on the impact
+    of audit qualifications, 'unmodified' when it declares an unmodified
+    opinion, else None."""
+    m = re.search(r"<in-capmkt:DeclarationOfUnmodifiedOpinionOrStatementOnImpactOfAuditQualification\b[^>]*>([^<]*)<", text)
+    if not m:
+        return None
+    v = m.group(1).lower()
+    return "qualified" if "qualification" in v or "impact" in v else "unmodified" if "unmodified" in v else None
+
+
+def owners(bse_sess, nse_sess, sc, cur_end, ly_end, sym=None, isin=None):
+    """(current, year_ago, auditor's opinion this quarter): profit attributable
+    to owners of the parent, in Rs million, or (None, None) when NSE does not
+    have both."""
+    if not sym:          # not known from the company directory: ask BSE
+        time.sleep(DELAY)
+        meta = bse_sess.get(API + "ComHeadernew/w", params={"quotetype": "EQ", "scripcode": sc, "seriesid": ""},
+                            timeout=(10, 30)).json()
+        sym, isin = (meta.get("SecurityId") or "").strip(), (meta.get("ISIN") or "").strip()
     if not sym:
         return None, None
     time.sleep(DELAY)
     lst = nse_sess.get(NSE_LIST, params={"symbol": sym, "type": "Integrated Filing- Financials"},
                        timeout=(10, 30)).json().get("data", [])
-    out = []
+    out, audit = [], None
     for end in (cur_end, ly_end):
         cands = [x for x in lst if (x.get("qe_Date") or "").upper() == _qe(end) and x.get("consolidated") == "Consolidated"]
         cands.sort(key=lambda x: (x.get("type_Sub") or "Original") != "Original")
         if not cands or not cands[0].get("xbrl"):
             return None, None
         time.sleep(DELAY)
-        v, xi = _owners_from_xbrl(nse_sess.get(cands[0]["xbrl"], timeout=(10, 30)).text)
+        text = nse_sess.get(cands[0]["xbrl"], timeout=(10, 30)).text
+        v, xi = _owners_from_xbrl(text)
         if v is None or (isin and xi and xi != isin):
             return None, None
+        if not out:
+            audit = audit_opinion(text)
         out.append(v)
-    return out[0], out[1]
+    return out[0], out[1], audit
 
 
 def _std(sess, sc, q):
@@ -278,6 +349,16 @@ def xbrl_figures(text, y, mo, cons):
         o = _tag(text, ctx, own) if (cons and own) else None
         if o:
             f["owners"] = o
+        pbe = _tag(text, ctx, ("ProfitBeforeExceptionalItemsAndTax",
+                               "ProfitLossFromOrdinaryActivitiesBeforeExceptionalItemsAndTax"))
+        if pbe is not None:
+            f["pbe"] = pbe
+        oi = _tag(text, ctx, ("OtherIncome",))
+        if oi is not None:
+            f["oi"] = oi
+        a = audit_opinion(text)
+        if a:
+            f["audit"] = a
         return f
     return None
 
@@ -285,10 +366,16 @@ def xbrl_figures(text, y, mo, cons):
 class NseXbrl:
     """The company's integrated-filing XBRL on NSE, fetched only when needed."""
 
-    def __init__(self, bse_sess, nse_sess, sc):
-        self.bse, self.nse, self.sc, self._lst, self.isin = bse_sess, nse_sess, sc, None, None
+    def __init__(self, bse_sess, nse_sess, sc, sym=None, isin=None):
+        self.bse, self.nse, self.sc, self._lst, self.isin = bse_sess, nse_sess, sc, None, isin
+        self.sym = sym
 
     def _list(self):
+        if self._lst is None and self.sym:          # listed only on NSE: no BSE lookup
+            self._lst = []
+            time.sleep(DELAY)
+            self._lst = self.nse.get(NSE_LIST, params={"symbol": self.sym, "type": "Integrated Filing- Financials"},
+                                     timeout=(10, 30)).json().get("data", [])
         if self._lst is None:
             self._lst = []
             time.sleep(DELAY)
@@ -331,7 +418,7 @@ class NseXbrl:
         return (c, self.quarter(basis, y - 1, mo)) if c else (None, None)
 
 
-def lookup(sess, nse_sess, sc, q, wait, x=None):
+def lookup(sess, nse_sess, sc, q, wait, x=None, sym=None, isin=None):
     """(basis, current, year_ago, source, still_waiting).
     Consolidated from BSE, else consolidated from NSE's XBRL; a company that
     reported consolidated figures a year ago is waited for (while `wait`)
@@ -344,7 +431,10 @@ def lookup(sess, nse_sess, sc, q, wait, x=None):
     if c and cl:
         if nse_sess is not None:
             try:            # owners' share of profit, from NSE; total profit if not there
-                c["owners"], cl["owners"] = owners(sess, nse_sess, sc, c["end"], cl["end"])
+                o = owners(sess, nse_sess, sc, c["end"], cl["end"], sym, isin)
+                c["owners"], cl["owners"] = o[0], o[1]
+                if len(o) > 2 and o[2]:
+                    c["audit"] = o[2]
             except Exception:
                 pass
         return "consolidated", c, cl, "bse", False
@@ -370,6 +460,24 @@ def lookup(sess, nse_sess, sc, q, wait, x=None):
     return None, None, None, None, False
 
 
+def lookup_nse(nse_sess, sym, isin, q, wait):
+    """lookup() for a company listed only on NSE: its own XBRL, consolidated
+    if both quarters have it (waited for while `wait` if last year had it),
+    else standalone."""
+    x = NseXbrl(None, nse_sess, None, sym=sym, isin=isin)
+    xc, xl = x.pair("Consolidated", q)
+    if xc and xl:
+        return "consolidated", xc, xl, "nse", False
+    if xl and wait:
+        return None, None, None, None, True
+    xs, xsl = x.pair("Standalone", q)
+    if xs and xsl:
+        return "standalone", xs, xsl, "nse", False
+    if xs:
+        return "standalone", xs, None, "nse", False
+    return None, None, None, None, False
+
+
 def _pct(a, b):
     return None if b in (None, 0) or a is None else (a - b) / abs(b) * 100
 
@@ -390,16 +498,42 @@ def _p(f):
     return f["owners"] if f.get("owners") is not None else f["pat"]
 
 
+def _move(c, l):
+    """+1 up 10% or more (or a loss turned into a profit), -1 down more than
+    10%, turned into a loss or a bigger loss, 0 in between; None if unknown."""
+    if c is None or l is None:
+        return None
+    if l > 0 and c <= 0:
+        return -1
+    if l <= 0 < c:
+        return 1
+    if l < 0 and c < 0:
+        return -1 if c < l * 1.01 else 0
+    p = _pct(c, l)
+    if p is None:
+        return 0
+    return 1 if p >= 10 else -1 if p < -10 else 0
+
+
+def _chg(c, l):
+    """A profit line's change in words."""
+    if c is None or l is None:
+        return "n/a"
+    if (c > 0) != (l > 0) and (c != 0 or l != 0):
+        return "turned to a profit" if c > 0 else "turned to a loss"
+    if c < 0 and l < 0:
+        return "bigger loss" if c < l else "smaller loss"
+    return _fmt(_pct(c, l))
+
+
 def summary(basis, cur, ly):
     name, how = _label(basis, cur)
-    pc, pl = _p(cur), _p(ly)
-    if (pc > 0) != (pl > 0):
-        pat = "%s: %s" % (name, "turned to a profit (a loss a year ago)" if pc > 0 else "turned to a loss (a profit a year ago)")
-    elif pc < 0 and pl < 0:
-        pat = "%s: %s loss than a year ago" % (name, "bigger" if pc < pl else "smaller")
-    else:
-        pat = "%s %s YoY" % (name, _fmt(_pct(pc, pl)))
-    return "%s, revenue %s (%s)" % (pat, _fmt(_pct(cur["rev"], ly["rev"])), how)
+    parts = ["revenue %s" % _fmt(_pct(cur["rev"], ly["rev"]))]
+    if cur.get("pbe") is not None and ly.get("pbe") is not None:
+        parts.append("profit before one-offs %s" % _chg(cur["pbe"], ly["pbe"]))
+    parts.append("%s %s" % (name.lower() if name != "Owners' profit" else "owners' profit", _chg(_p(cur), _p(ly))))
+    s = ", ".join(parts) + " YoY (%s)" % how
+    return s[0].upper() + s[1:]
 
 
 def _year_ago(cur, ly):
@@ -412,47 +546,78 @@ def _year_ago(cur, ly):
     return (c.year - l.year, c.month, c.day) == (1, l.month, l.day)
 
 
-def judge(basis, cur, ly):
-    """{'dir': positive/negative/neutral, 'text': numbers, 'reason': why grey}."""
+def _grey(text, reason):
+    return {"dir": "neutral", "text": text, "reason": reason}
+
+
+def _figures_verdict(basis, cur, ly):
+    """The colour the figures alone give: {'dir', 'text', 'reason'}."""
     if not cur:
-        return {"dir": "neutral", "text": None,
-                "reason": "no structured figures for this filing (yet), or a company type not wired in"}
+        return _grey(None, "no structured figures for this filing (yet), or a company type not wired in")
     if cur.get("fmt") == "life insurer":
-        return {"dir": "neutral", "text": None,
-                "reason": "life insurer: accounting profit does not show how the business is doing "
-                          "(value of new business does), so it is not coloured"}
+        return _grey(None, "life insurer: accounting profit does not show how the business is doing "
+                           "(value of new business does), so it is not coloured")
     if not ly or not _year_ago(cur, ly):
-        return {"dir": "neutral", "text": None, "reason": "no figures for the same quarter last year"}
+        return _grey(None, "no figures for the same quarter last year")
     if cur.get("owners") is None or ly.get("owners") is None:     # like for like
         cur, ly = dict(cur, owners=None), dict(ly, owners=None)
     s = summary(basis, cur, ly)
     pc, pl = _p(cur), _p(ly)
-    rp, pp = _pct(cur["rev"], ly["rev"]), _pct(pc, pl)
-    if pl > 0 and pc <= 0:
-        d = "negative"                                   # profit turned into a loss
-    elif pl <= 0 < pc:
-        d = "positive"                                   # loss turned into a profit
-    elif pl < 0 and pc < 0:
-        if pc < pl * 1.01:
-            d = "negative"                               # a bigger loss
-        else:
-            return {"dir": "neutral", "text": s, "reason": "%s - still a loss" % s}
-    elif pp is None:
-        return {"dir": "neutral", "text": s, "reason": "%s - no comparison" % s}
-    elif pp < -10:
-        d = "negative"
-    elif pp >= 10 and (rp is None or rp >= 0):
+    rp = _pct(cur["rev"], ly["rev"])
+    net = _move(pc, pl)
+    core = _move(cur.get("pbe"), ly.get("pbe"))       # None when not given
+    if net == 1 and core in (1, None) and (rp is None or rp >= 0 or pl <= 0):
         d = "positive"
+    elif net == -1 and core in (-1, None):
+        d = "negative"
+    elif net == 0 and pl < 0 and pc < 0:
+        return _grey(s, "%s - still a loss" % s)
+    elif net in (1, -1) and core == -net:
+        return _grey(s, "%s - the profit lines point different ways" % s)
+    elif net in (1, -1) and core == 0:
+        return _grey(s, "%s - profit before one-offs and tax barely moved" % s)
+    elif net == 1 and rp is not None and rp < 0:
+        return _grey(s, "%s - profit up but revenue down" % s)
     else:
-        return {"dir": "neutral", "text": s, "reason": "%s - small or mixed change" % s}
-    # a move made mostly of exceptional items is not the business doing better or worse
+        return _grey(s, "%s - small or mixed change" % s)
+    # a move made mostly of one-off items or of other income is not the
+    # business doing better or worse
+    dp = pc - pl
     ec, el = cur.get("exc"), ly.get("exc")
     if ec is not None and el is not None:
-        de, dp = ec - el, pc - pl
+        de = ec - el
         if dp and de and (de > 0) == (dp > 0) and abs(de) > 0.5 * abs(dp):
-            return {"dir": "neutral", "text": s,
-                    "reason": "%s - driven by exceptional item (%+.1f vs %+.1f Rs m before tax)" % (s, ec, el)}
+            return _grey(s, "%s - driven by exceptional item (%+.1f vs %+.1f Rs m before tax)" % (s, ec, el))
+    oc, ol = cur.get("oi"), ly.get("oi")
+    if oc is not None and ol is not None and cur.get("pbe") is not None and ly.get("pbe") is not None:
+        do, db = oc - ol, cur["pbe"] - ly["pbe"]
+        if db and do and (do > 0) == (db > 0) and abs(do) > 0.5 * abs(db):
+            return _grey(s, "%s - driven by other income (%s vs %s Rs m)" % (s, _money(oc), _money(ol)))
     return {"dir": d, "text": s}
+
+
+def judge(basis, cur, ly, flags=None):
+    """{'dir': positive/negative/neutral, 'text': numbers, 'reason': why grey}.
+    The figures decide first; then what the filing's words add (`flags`):
+    {"audit": "qualified"}, {"going_concern": phrase}, {"outlook": phrase}.
+    Any of them stops a green; a going-concern doubt with figures that are
+    not clearly better is red."""
+    flags = dict(flags or {})
+    if cur and cur.get("audit") == "qualified":
+        flags.setdefault("audit", "qualified")
+    j = _figures_verdict(basis, cur, ly)
+    s = j.get("text")
+    if j["dir"] == "positive":
+        if flags.get("audit") and flags["audit"] != "unmodified":
+            return _grey(s, "%s - but the auditor qualified the results" % s)
+        if flags.get("going_concern"):
+            return _grey(s, '%s - but the auditor doubts the company can carry on ("%s")' % (s, flags["going_concern"]))
+        if flags.get("outlook"):
+            return _grey(s, '%s - but management warns about the outlook ("%s")' % (s, flags["outlook"]))
+    elif flags.get("going_concern") and s:
+        return {"dir": "negative",
+                "text": '%s; the auditor doubts the company can carry on ("%s")' % (s, flags["going_concern"])}
+    return j
 
 
 def review(basis, cur, ly):
@@ -464,13 +629,9 @@ def review(basis, cur, ly):
         cur, ly = dict(cur, owners=None), dict(ly, owners=None)
     name, how = _label(basis, cur)
     pc, pl = _p(cur), _p(ly)
-    if (pc > 0) != (pl > 0):
-        pchg = "loss to profit" if pc > 0 else "profit to loss"
-    elif pc < 0 and pl < 0:
-        pchg = "bigger loss" if pc < pl else "smaller loss"
-    else:
-        pchg = _fmt(_pct(pc, pl))
-    pchg += " (%s vs %s Rs m)" % (_money(pc), _money(pl))
+    pchg = _chg(pc, pl) + " (%s vs %s Rs m)" % (_money(pc), _money(pl))
+    if cur.get("pbe") is not None and ly.get("pbe") is not None:
+        pchg += "; before one-offs %s" % _chg(cur["pbe"], ly["pbe"])
     ec, el = cur.get("exc"), ly.get("exc")
     exc = "not given" if ec is None or el is None else "%s vs %s Rs m" % (_money(ec), _money(el))
     return "%s (%s)" % (name, how), pchg, _fmt(_pct(cur["rev"], ly["rev"])), exc

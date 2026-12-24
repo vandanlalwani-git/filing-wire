@@ -50,6 +50,7 @@ from merge import classify_nse, norm_name, pair_rows              # noqa: E402
 import events                                                      # noqa: E402
 import directory                                                   # noqa: E402
 import results                                                     # noqa: E402
+import enrich as enrich_mod                                        # noqa: E402
 from merge import NSE_RULES, NSE_OVERRIDES                        # noqa: E402
 from enrich import (extract_amount, extract_pledge,               # noqa: E402
                     pdf_to_text, format_amount)
@@ -396,7 +397,12 @@ def wants_pdf(row):
 def wants_events(row):
     """Notable/Critical rows whose own text names no decisive event: the PDF
     may (events.py reads its first pages)."""
-    return ((row["sev"] >= 2 or (row["sev"] >= 1 and events.low_sev_pdf(row)))
+    if row.get("att") and (events.results_commentary(row) or results.kind(row)):
+        return True                     # read for the auditor's opinion and the outlook
+    # (a Routine filing whose headline names an order win is checked against
+    # its PDF too, 23 Dec 2026: about 20 a week were green from the headline alone)
+    return ((row["sev"] >= 2 or (row["sev"] >= 1 and events.low_sev_pdf(row))
+             or bool(events.text_events(row) & events.PDF_CHECK))
             and bool(row.get("att")) and not events.is_pledge_pdf(row)
             and events.needs_pdf(row))
 
@@ -465,13 +471,14 @@ def read_pdf(path, want_amount, want_pledge, row=None):
     if len(text) < 50:                      # scanned, ~4% of filings
         return {"s": "scanned"}
     ev = (events.scan_pdf(row, text) if row is not None
-          and (row["sev"] >= 2 or events.low_sev_pdf(row)) else None)
+          and (row["sev"] >= 2 or events.low_sev_pdf(row) or events.results_commentary(row)
+               or results.kind(row)) else None)
     out = {"s": "no_match"}
     if want_pledge:
         pl = extract_pledge(path)
         if pl:
             out = {"s": "pledge", "pl": {"event": pl["event"], "dir": pl["dir"],
-                                         "label": pl["label"]}}
+                                         "label": pl["label"], "v": pl.get("v")}}
     if out["s"] == "no_match" and want_amount:
         amt = extract_amount(text)
         if amt:
@@ -515,7 +522,9 @@ def enrich(shown, cache, bse_sess, nse_sess, budget, enabled, log):
     tmpdir = tempfile.mkdtemp(prefix="pdf_")
     stage_start = time.time()
     try:
-        for row in shown:
+        # PDFs read only for a result's auditor opinion and outlook wait
+        # behind the rest (an order win waits on its PDF check)
+        for row in sorted(shown, key=lambda r: events.results_pdf(r)):
             want_amount, want_pledge = wants_pdf(row)
             want_ev = wants_events(row)
             if not (want_amount or want_pledge or want_ev):
@@ -528,6 +537,10 @@ def enrich(shown, cache, bse_sess, nse_sess, budget, enabled, log):
             # once, unless the PDF can never give text
             if done and want_ev and entry["s"] in ("amount", "pledge", "no_match") \
                     and not events.pdf_current(entry.get("ev"), row):
+                done = False
+            # a pledge table read before every row of it was looked at
+            if done and want_pledge and entry["s"] == "pledge" \
+                    and (entry.get("pl") or {}).get("v") != enrich_mod.PLEDGE_V:
                 done = False
             if done:
                 stats["cache_hits"] += 1
@@ -672,6 +685,7 @@ def run(data_dir, mode="auto", backfill_days=None, enrich_on=True, now=None,
         max_pdfs=MAX_PDFS_PER_RUN, log=print, with_yesterday=False):
     global RARE_DATA_DIR
     RARE_DATA_DIR = data_dir
+    load_isin_maps(data_dir)
     t0 = time.time()
     snap = COUNTER.snapshot()
     now = now or datetime.now(IST)
@@ -888,6 +902,19 @@ def colour(rows, days, cache, rcache=None):
     """
     index = {r["id"]: r for r in rows}
     mine = [r for r in rows if r["ts"][:10] in days]
+    rflags = result_flags(rows, cache) if rcache else {}
+    # one company's quarter is coloured once: on its results filing when it
+    # has one (remembered on the figures, as the two may be filed on
+    # different days), else on the board outcome or NSE filing
+    filed = set()
+    if rcache:
+        for r in rows:
+            if not r.get("dup_of") and results.kind(r) == "filing" and _res_id(r):
+                k = _rkey(r)
+                filed.add(k)
+                if k in rcache and rcache[k].get("fk") != "filing":
+                    rcache[k]["fk"] = "filing"
+        filed |= {k for k, e in rcache.items() if isinstance(e, dict) and e.get("fk", "filing") == "filing"}
     for r in mine:
         # "sevc" keeps the weight the exchange's category gave; the rules
         # always start from it, so re-colouring gives the same answer
@@ -910,9 +937,19 @@ def colour(rows, days, cache, rcache=None):
                                            and entry.get("n", 0) >= PDF_MAX_ATTEMPTS)):
             info = {"hits": [], "blocks": []}   # can never give text: nothing in it
         out = events.decide(r, pdf_info=info)
-        res = result_outcome(r, rcache)
+        res = result_outcome(r, rcache, rflags, filed)
         if res is not None:
-            out = res
+            if results.kind(r) != "filing" and out["dir"] != "neutral":
+                # a board outcome also announces other things (a buyback, an
+                # order): the figures only colour it when they agree, or when
+                # its words say nothing
+                if res["dir"] != "neutral" and res["dir"] != out["dir"]:
+                    out = dict(events.PAIR_CONFLICT, reason="conflicting signals: the results figures vs %s"
+                               % (out.get("event") or "the filing's words").lower())
+                elif res["dir"] == out["dir"]:
+                    out = res
+            else:
+                out = res
         r["dir"], r["why"] = out["dir"], _why(out)
         # weight: the category's, adjusted by events.weight(); a routine-looking
         # filing the rules colour (an independent director resigning over
@@ -946,9 +983,41 @@ RESULTS_MAX_TRIES = 36          # BSE can take a day or two: about 52 hours in a
 RESULTS_V = 2                   # lookups before v2 (BSE only, 4 hours) are looked up again once
 
 
+_ISIN_BSE, _ISIN_NSE, _BSE_ISIN = {}, {}, {}
+
+
+def load_isin_maps(data_dir):
+    """ISIN -> BSE code and ISIN -> NSE symbol, from the daily company directory."""
+    d = _read(os.path.join(data_dir, "directory.json"), {})
+    _ISIN_BSE.clear(); _ISIN_NSE.clear(); _BSE_ISIN.clear()
+    for part in ("bse", "bse_susp"):
+        for x in (d.get(part) or {}).get("rows") or []:
+            if len(x) > 2 and x[2]:
+                _ISIN_BSE.setdefault(x[2], x[0])
+                _BSE_ISIN.setdefault(x[0], x[2])
+    for x in (d.get("nse") or {}).get("rows") or []:
+        if len(x) > 2 and x[2]:
+            _ISIN_NSE.setdefault(x[2], x[0])
+
+
+def _res_id(r):
+    """Whose results these are: the BSE code, or "NSE:<symbol>" for a company
+    listed only on NSE; None when it cannot be told."""
+    if r.get("src") == "BSE":
+        return r.get("sc")
+    isin = r.get("isin")
+    if isin and _ISIN_BSE.get(isin):
+        return _ISIN_BSE[isin]
+    sym = _ISIN_NSE.get(isin) if isin else None
+    if not sym:
+        m = re.match(r"https?://[^ ]*/corporate/([A-Z0-9&-]+)_\d{8}", r.get("att") or "")
+        sym = m.group(1) if m else None
+    return "NSE:" + sym if sym else None
+
+
 def _rkey(r):
     y, mo = results.quarter_end(r)
-    return "%s|%s" % (r.get("sc"), results.qcode(y, mo))
+    return "%s|%s" % (_res_id(r), results.qcode(y, mo))
 
 
 def reopen_results(rcache, today):
@@ -974,7 +1043,8 @@ def results_stage(shown, rcache, sess, nse_sess, now, log):
     t0, done, found = time.time(), 0, 0
     sess.headers.setdefault("Referer", "https://www.bseindia.com/")
     # results never looked up first, newest first; then the ones still waiting
-    todo = sorted((r for r in shown if results.is_result(r) and r["sev"] >= 2 and r.get("sc")),
+    todo = sorted((r for r in shown if results.kind(r) and _res_id(r)
+                   and (r["sev"] >= 2 or results.kind(r) != "filing")),
                   key=lambda r: r["ts"], reverse=True)
     todo.sort(key=lambda r: (rcache.get(_rkey(r)) or {}).get("n", 0) > 0)       # stable
     for r in todo:
@@ -989,18 +1059,36 @@ def results_stage(shown, rcache, sess, nse_sess, now, log):
         if done >= RESULTS_PER_RUN or time.time() - t0 > RESULTS_STAGE_LIMIT:
             break
         done += 1
-        x = False if e.get("no_nse") or nse_sess is None else results.NseXbrl(sess, nse_sess, r["sc"])
+        rid, q = k.split("|")
+        # the company's NSE symbol from the directory (no extra BSE request);
+        # a company the directory knows but NSE does not list: BSE only
+        isin = r.get("isin") or _BSE_ISIN.get(rid)
+        sym = _ISIN_NSE.get(isin) if isin else None
+        if e.get("no_nse") or nse_sess is None or rid.startswith("NSE:") or (isin and _ISIN_NSE and not sym):
+            x = False
+        else:
+            x = results.NseXbrl(sess, nse_sess, rid, sym=sym, isin=isin)
         try:
-            basis, cur, ly, src, waiting = results.lookup(sess, nse_sess, r["sc"], k.split("|")[1],
-                                                          n + 1 < RESULTS_CON_WAIT, x)
+            if rid.startswith("NSE:"):              # listed only on NSE: its own XBRL
+                if nse_sess is None:
+                    continue
+                basis, cur, ly, src, waiting = results.lookup_nse(nse_sess, rid[4:], r.get("isin"), q,
+                                                                  n + 1 < RESULTS_CON_WAIT)
+            else:
+                basis, cur, ly, src, waiting = results.lookup(sess, nse_sess, rid, q,
+                                                              n + 1 < RESULTS_CON_WAIT, x, sym, isin)
         except Exception as ex:                       # network trouble: try later
             rcache[k] = dict(e, t=now.strftime(TS), n=n + 1, err=type(ex).__name__, d=r["ts"][:10],
-                             v=RESULTS_V)
+                             v=RESULTS_V, fk=e.get("fk") or ("filing" if e else results.kind(r)))
             continue
         n += 1
         rcache[k] = {"b": basis, "c": cur, "l": ly, "src": src, "t": now.strftime(TS), "n": n,
                      "d": r["ts"][:10], "v": RESULTS_V,
                      "final": not waiting and (bool(cur) or n >= RESULTS_MAX_TRIES)}
+        # which kind of filing the figures were looked up for; entries from
+        # before 22 Dec 2026 all came from results filings
+        prev_fk = e.get("fk") or ("filing" if e else None)
+        rcache[k]["fk"] = "filing" if results.kind(r) == "filing" or prev_fk == "filing" else results.kind(r)
         if not rcache[k]["final"] and e.get("prev"):
             rcache[k]["prev"] = e["prev"]
         if e.get("no_nse") or (x and not x.on_nse()):
@@ -1010,11 +1098,33 @@ def results_stage(shown, rcache, sess, nse_sess, now, log):
         log("  results: %d looked up, %d with figures" % (done, found))
 
 
-def result_outcome(r, rcache):
+def result_flags(rows, cache):
+    """{results key: flags} from the PDFs of results filings and of the press
+    releases, presentations and call transcripts filed with them."""
+    out = {}
+    for r in rows:
+        if r.get("dup_of") or not r.get("att") or not (results.kind(r) or events.results_commentary(r)):
+            continue
+        rid = _res_id(r)
+        info = ((cache.get(cache_key(r)) or {}).get("ev") or {})
+        if rid and info.get("flags") and info.get("v") == events.RULES_VERSION:
+            f = out.setdefault(_rkey(r), {})
+            for k, v in info["flags"].items():
+                f.setdefault(k, v)
+    return out
+
+
+def result_outcome(r, rcache, flags=None, filed=None):
     """The results rule's decision for a results filing, or None to leave
-    the row to the word rules."""
-    if not rcache or not results.is_result(r) or not r.get("sc"):
+    the row to the word rules. `filed`: results keys that have a results
+    filing of their own; a board outcome or NSE filing for the same quarter
+    is then left grey, so one quarter is coloured once."""
+    kind = results.kind(r)
+    if not rcache or not kind or not _res_id(r):
         return None
+    if kind != "filing" and filed and _rkey(r) in filed:
+        return {"dir": "neutral", "rule": "RESULTS", "event": results.EVENT, "text": None,
+                "reason": "%s: coloured on the company's results filing" % results.EVENT, "by": "data"}
     skip = results.not_news(r)
     if skip:
         return {"dir": "neutral", "rule": "RESULTS", "event": results.EVENT, "text": None,
@@ -1029,7 +1139,7 @@ def result_outcome(r, rcache):
                 "reason": "%s: waiting for the figures" % results.EVENT, "by": "data"}
     if not e or not e.get("final"):
         return None
-    j = results.judge(e.get("b"), e.get("c"), e.get("l"))
+    j = results.judge(e.get("b"), e.get("c"), e.get("l"), (flags or {}).get(_rkey(r)))
     out = {"dir": j["dir"], "rule": "RESULTS", "event": results.EVENT, "text": j.get("text"),
            "reason": j.get("reason"), "by": "data"}
     if out["dir"] != "neutral" and "RESULTS" not in events.LIVE:
@@ -1049,7 +1159,7 @@ def write_results_review(data_dir, rows, days, rcache):
     for d in sorted(x for x in days if REVIEW_FROM <= x <= REVIEW_TO):
         coloured, grey, waiting = [], [], 0
         for r in sorted((x for x in rows if x["ts"][:10] == d), key=lambda x: x["ts"]):
-            if r.get("dup_of") or not results.is_result(r) or r["sev"] < 2 or not r.get("sc"):
+            if r.get("dup_of") or not results.kind(r) or not _res_id(r):
                 continue
             e = rcache.get(_rkey(r)) or {}
             if not e.get("final"):
@@ -1190,6 +1300,7 @@ def repair(data_dir, first, last, log=print, fetch=True):
     """
     global RARE_DATA_DIR
     RARE_DATA_DIR = data_dir
+    load_isin_maps(data_dir)
     snap = COUNTER.snapshot()
     cache = _read(os.path.join(data_dir, "enrich_cache.json"), {})
     rcache = _read(os.path.join(data_dir, RESULTS_CACHE), {})

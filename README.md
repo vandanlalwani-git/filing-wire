@@ -54,7 +54,7 @@ the rules cannot tell whether news is good or bad, the filing stays
 | **Live feed** | Updates about every 5 minutes. The header shows how fresh the data is, and a notice appears if an exchange could not be reached. |
 | **One line per event** | BSE and NSE copies of the same announcement are paired and shown once; the other exchange's version stays one tap away. |
 | **Explained colours** | Expand any row to see the full text, *why it got its colour* (the exact phrase or figures), the exchange categories and the original PDF. |
-| **Quarterly results** | Results are coloured from reported figures, not wording: profit attributable to owners of the parent, year on year, with exceptional items taken into account. |
+| **Quarterly results** | Results are coloured from the reported figures, year on year: revenue, profit before exceptional items, net profit and the owners' share, plus the auditor's opinion and any outlook warning in the filing. Results filed inside a board-meeting outcome, and those of companies listed only on NSE, are covered too. |
 | **Search any listed company** | About 6,000 companies from NSE (main board and SME) and BSE (all groups, including suspended scrips). Search by name, NSE symbol, BSE code or ISIN. |
 | **Watchlist** | Star any company. The Watchlist tab shows each one with its last 30 days of filings. Companies are matched by ISIN, so renames and spelling differences between exchanges don't break it. |
 | **Broker CSV import** | Import a holdings export (e.g. Zerodha). Symbols, ISINs, BSE codes and company names are all recognised, and any rows not recognised are listed. |
@@ -92,13 +92,19 @@ The decision is made in three layers, from the broadest to the most specific.
    query (unless it is about a news story), creditors' committee meeting
    notices, routine takeover-code shareholding reports (an open offer stays
    Critical) and NSE's "change in auditors" (a resignation stays Critical)
-   are Notable, not Critical; "no deviation" statements and daily buyback
-   reports are Routine.
+   are Notable, not Critical, and so are industry-wide bank strike notices;
+   "no deviation" statements and daily buyback reports are Routine.
 2. **Direction (colour).** Phrase rules in [`events.py`](events.py) read the
    filing's own text and, where text alone is not enough, its PDF. Keywords
    match whole words or exact phrases only. Blocking phrases stop known false
    matches (for example, an order won by a holding company, or a sample
-   order, or a follow-up to an earlier fire). A PDF that is a results
+   order, or a follow-up to an earlier fire). The sentence around a match is
+   read too: an event that the sentence denies ("no fire"), only supposes
+   ("if the rating is downgraded") or recalls from the past ("earlier") does
+   not colour the filing. The exchange's category can also rule an event
+   out: an "order" in a scheme-of-arrangement filing is not a business
+   order. Status updates on pending disputes, and fines by a stock exchange
+   or clearing corporation, stay Unclassified. A PDF that is a results
    statement, a credit-rating letter, a board-meeting outcome, a deviation
    statement, a name change or an incorporation never gives a colour of its
    own (a rating letter can still show an upgrade or downgrade). If two
@@ -109,40 +115,49 @@ The decision is made in three layers, from the broadest to the most specific.
 
 <p align="center"><img src="docs/images/details.png" alt="An expanded row: full text, why this colour, original filing on both exchanges" width="860"></p>
 
-**Results rule** (same quarter, year on year; consolidated where available):
+**Results rule** (same quarter, year on year; consolidated where available).
+"Up" means up 10% or more, or a loss turned into a profit; "down" means down
+more than 10%, a profit turned into a loss, or a bigger loss.
 
 | Outcome | Colour |
 |---|---|
-| Profit up 10% or more and revenue not down | Favourable |
-| Loss turned into a profit | Favourable |
-| Profit down more than 10% | Adverse |
-| Profit turned into a loss, or a bigger loss | Adverse |
-| Smaller loss (still a loss), or a small or mixed change | Unclassified |
-| More than half the profit change explained by exceptional items | Unclassified, marked "driven by exceptional item" |
+| Net profit up, profit before exceptional items and tax up, revenue not down | Favourable |
+| Net profit down and profit before exceptional items and tax down | Adverse |
+| The auditor doubts the company can continue (going concern), figures not clearly better | Adverse |
+| The profit lines point different ways, or barely move | Unclassified |
+| Smaller loss (still a loss), or a small change | Unclassified |
+| More than half the profit change explained by exceptional items, or by other income | Unclassified |
+| Good figures, but the auditor qualified the results or management warns about the outlook | Unclassified |
 
 For consolidated results, the profit used is the profit attributable to
 owners of the parent. It is read from the company's XBRL filing on NSE. If
 that figure is unavailable, total profit is used, and the expanded row says
-which figure and basis applied.
+which figure and basis applied. The auditor's opinion and the outlook are
+read from the results PDF and from any press release, investor presentation
+or call transcript about the results; they can stop a Favourable colour, but
+never give one. Each company's quarter is coloured once: on its results
+filing if it has one, otherwise on the board-meeting outcome or NSE filing
+that carries the results.
 
 ### Which rules colour the feed
 
-Eighteen rules can colour a filing: the sixteen event rules below, a PDF
-check for pledges, and the results rule. The common ones were switched on
+Nineteen rules can colour a filing: the seventeen event rules below, a PDF
+check for pledges (a filing that both creates and releases a pledge stays
+Unclassified), and the results rule. The common ones were switched on
 only after a blind test, scoring at least 95% right on fresh filings that
-were labelled by hand before the rule was run on them. The other 38 event
+were labelled by hand before the rule was run on them. The other 44 event
 rules still name the event, but leave it Unclassified.
 
 | Favourable | Adverse |
 |---|---|
 | Order or contract win | Tax or regulatory demand or penalty |
-| Credit rating upgraded | Statutory auditor resigned |
+| Credit rating upgraded (the rating itself, not only the outlook) | Statutory auditor resigned |
 | Plant commissioned or production started | Fire or accident at a facility |
 | Pledge released | Pledge created or invoked |
 | New buyback approved by the board ¹ | Independent director resigned citing governance concerns ¹ |
 | USFDA approval or clean inspection ¹ ² | Credit rating downgraded ¹ |
 | Tax or court ruling in the company's favour ¹ ² | Search or raid by tax, ED or SEBI ¹ |
-| | Fraud or SFIO investigation ¹ |
+| Suspension, closure order or ban lifted ¹ ² | Fraud or SFIO investigation ¹ |
 | | Default on interest or principal ¹ |
 | Quarterly results (by the figures) | Quarterly results (by the figures) |
 

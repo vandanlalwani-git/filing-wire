@@ -104,6 +104,9 @@ PLEDGE_DIRECTION = {
 }
 
 
+PLEDGE_V = 2          # 2: every data row read, mixed filings grey
+
+
 def extract_pledge(pdf_path, max_pages=6):
     """
     Read the SEBI Reg 31 encumbrance table.
@@ -115,6 +118,7 @@ def extract_pledge(pdf_path, max_pages=6):
     """
     if not os.path.exists(pdf_path):
         return None
+    found = []
     try:
         with pdfplumber.open(pdf_path) as pdf:
             for page in pdf.pages[:max_pages]:
@@ -137,12 +141,20 @@ def extract_pledge(pdf_path, max_pages=6):
                             direction, label = PLEDGE_DIRECTION[ev]
                             nums = [c for c in cells
                                     if re.fullmatch(r"[\d,\s]{4,}", c)]
-                            return {"event": ev, "dir": direction,
-                                    "label": label,
-                                    "shares": nums[0].strip() if nums else None}
+                            found.append({"event": ev, "dir": direction, "label": label,
+                                          "shares": nums[0].strip() if nums else None})
+                            break
     except Exception:
         return None
-    return None
+    if not found:
+        return None
+    # a pledge created and released in the same filing (a same-day margin
+    # pledge, a revised filing) has no clear direction (owner's decision,
+    # 22 Dec 2026: Just Dial, Magellanic Cloud)
+    if len({f["dir"] for f in found}) > 1:
+        return {"event": "mixed", "dir": "neutral", "label": "Pledge created and released",
+                "shares": None, "v": PLEDGE_V}
+    return dict(found[0], v=PLEDGE_V)
 
 
 def pdf_to_text(pdf_path, max_pages=6):
